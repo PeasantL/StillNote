@@ -2,6 +2,7 @@ import io
 import os
 import sqlite3
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,12 +25,17 @@ def create_app(test_config=None):
 
     Path(app.config["DATABASE"]).parent.mkdir(parents=True, exist_ok=True)
 
+    @contextmanager
     def connect():
         connection = sqlite3.connect(app.config["DATABASE"])
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA journal_mode = WAL")
-        return connection
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def initialise_database():
         with connect() as database:
@@ -60,6 +66,17 @@ def create_app(test_config=None):
                 CREATE INDEX IF NOT EXISTS notes_archived_idx ON notes(archived);
                 """
             )
+            columns = {row["name"] for row in database.execute("PRAGMA table_info(notes)")}
+            if "revision" not in columns:
+                database.execute("ALTER TABLE notes ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+
+    @app.errorhandler(404)
+    def not_found(error):
+        return {"error": "Note not found."}, 404
+
+    @app.errorhandler(413)
+    def too_large(error):
+        return {"error": "The request is too large."}, 413
 
     def note_as_dict(database, row):
         tags = database.execute(
@@ -150,6 +167,8 @@ def create_app(test_config=None):
     @app.post("/api/notes")
     def create_note():
         payload = request.get_json(silent=True) or {}
+        if not isinstance(payload, dict):
+            return {"error": "Expected a JSON object."}, 400
         now = utc_now()
         title = str(payload.get("title") or "Untitled note").strip()[:200] or "Untitled note"
         with connect() as database:
@@ -174,13 +193,16 @@ def create_app(test_config=None):
         if not (set(payload) & allowed):
             return {"error": "No supported fields were provided."}, 400
         with connect() as database:
+            database.execute("BEGIN IMMEDIATE")
             current = get_note(database, note_id)
+            if "revision" in payload and (type(payload["revision"]) is not int or payload["revision"] != current["revision"]):
+                return {"error": "This note changed elsewhere. Your draft has been kept.", "conflict": True}, 409
             title = str(payload.get("title", current["title"])).strip()[:200] or "Untitled note"
             content = str(payload.get("content", current["content"]))[:1_000_000]
             pinned = int(bool(payload.get("pinned", current["pinned"])))
             archived = int(bool(payload.get("archived", current["archived"])))
             database.execute(
-                "UPDATE notes SET title = ?, content = ?, pinned = ?, archived = ?, updated_at = ? WHERE id = ?",
+                "UPDATE notes SET title = ?, content = ?, pinned = ?, archived = ?, updated_at = ?, revision = revision + 1 WHERE id = ?",
                 (title, content, pinned, archived, utc_now(), note_id),
             )
             if "tags" in payload:

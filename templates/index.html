@@ -90,6 +90,11 @@
             </ul>
           </div>
         </header>
+        <div id="conflictNotice" class="recovery-notice d-none" role="alert">
+          This note changed elsewhere. Your draft is kept on this device.
+          <button id="keepDraftCopy" class="btn quiet-button btn-sm">Keep draft as a new note</button>
+          <button id="reloadNote" class="btn quiet-button btn-sm">Load saved version</button>
+        </div>
         <div class="writing-area">
           <label class="visually-hidden" for="noteTitle">Note title</label>
           <input id="noteTitle" class="note-title" maxlength="200" placeholder="Untitled note">
@@ -104,7 +109,7 @@
             </div>
           </div>
           <label class="visually-hidden" for="noteContent">Note content</label>
-          <textarea id="noteContent" class="note-content" placeholder="Start writing…"></textarea>
+          <textarea id="noteContent" class="note-content" maxlength="1000000" placeholder="Start writing…"></textarea>
         </div>
       </div>
     </main>
